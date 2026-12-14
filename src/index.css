@@ -1,0 +1,16 @@
+@import "tailwindcss";
+
+@theme {
+  --color-paper: #fafaf7;
+  --color-pine: #14532d;
+  --color-pine-soft: #dcfce7;
+  --color-ink: #1c2420;
+}
+
+body { background: #fafaf7; color: #1c2420; font-family: system-ui, "Segoe UI", Roboto, sans-serif; }
+input, select, textarea { outline: none; }
+input:focus, select:focus, textarea:focus { border-color: #14532d !important; box-shadow: 0 0 0 2px #dcfce7; }
+@media print {
+  .no-print { display: none !important; }
+  main { margin: 0 !important; padding: 0 !important; }
+}
