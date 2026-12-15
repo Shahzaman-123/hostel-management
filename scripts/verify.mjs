@@ -5,6 +5,7 @@ import {
   demoState, dashboardStats, bedStats, feeTotals, feeStatus, attendancePct,
   weeklyReportText, waLink, residentRegisterCSV, feeReportCSV, roleCan, homeFor, todayKey,
 } from '../src/lib/store.js';
+import { hostelContext, offlineAnswer } from '../src/lib/chat.js';
 
 let pass = 0, fail = 0;
 const check = (name, cond) => { cond ? pass++ : (fail++, console.log('FAIL:', name)); };
@@ -76,6 +77,24 @@ check('Google sign-in wired', auth.includes('signInWithPopup') && auth.includes(
 check('email verification wired', auth.includes('sendEmailVerification'));
 check('no API key literals', !/sk-[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{20,}/.test(app + auth));
 check('English UI (no Urdu footer line)', !app.includes('walidain ko khabar'));
+
+// Hostel Assistant (Day 3): offline answers from live data, no PII in context
+const ctx = hostelContext(s, now);
+check('chat context has fee totals', ctx.includes('248,000') && ctx.includes('155,000'));
+check('chat context has beds', ctx.includes('7 vacant'));
+check('chat context excludes CNICs', !ctx.includes(s.residents[0].cnic));
+check('chat context excludes phone numbers', !ctx.includes(s.residents[0].phone) && !ctx.includes(s.residents[0].guardianPhone));
+check('offline overdue answer lists 3', offlineAnswer(s, 'Who is overdue?', now).includes('Overdue this month (3)'));
+check('offline fees answer reconciles', offlineAnswer(s, 'How much fee collected?', now).includes('billed Rs 248,000'));
+check('offline beds answer', offlineAnswer(s, 'How many beds vacant?', now).includes('7 vacant'));
+check('offline complaints answer', offlineAnswer(s, 'Open complaints?', now).includes('Water pressure'));
+check('offline camera answer', offlineAnswer(s, 'Camera alerts?', now).includes('Loitering'));
+check('offline fallback guides', offlineAnswer(s, 'hello', now).includes('Who is overdue?'));
+check('groq key field in settings, empty by default', s.settings.groqKey === '');
+check('no hard-coded groq key', !/gsk_[A-Za-z0-9]{10,}/.test(app + readFileSync(new URL('../src/lib/chat.js', import.meta.url), 'utf8')));
+check('double-submit guard present', app.includes('useSubmitGuard'));
+check('print views present', app.includes('Fee Receipt') && app.includes('Print register') && app.includes('print-only'));
+check('resident edit present', app.includes('Save changes') && app.includes('startEdit'));
 
 console.log(`\n${pass} PASS, ${fail} FAIL`);
 process.exit(fail ? 1 : 0);

@@ -29,7 +29,7 @@ export function emptyState() {
   return {
     residents: [], rooms: [], beds: [], doorEvents: [], attendance: {},
     complaints: [], fees: [], cameraAlerts: [], reportLog: [],
-    settings: { hostelName: 'My Hostel', city: 'Multan', formLink: '', sheetLink: '', cameraPageUrl: '', curfew: '22:00' },
+    settings: { hostelName: 'My Hostel', city: 'Multan', formLink: '', sheetLink: '', cameraPageUrl: '', curfew: '22:00', groqKey: '' },
   };
 }
 
@@ -52,7 +52,7 @@ export function demoState(now = new Date()) {
     hostelName: 'Al-Noor Boys Hostel', city: 'Multan',
     formLink: 'https://forms.gle/example-hostel-complaints',
     sheetLink: 'https://docs.google.com/spreadsheets/d/example-complaints',
-    cameraPageUrl: '', curfew: '22:00',
+    cameraPageUrl: '', curfew: '22:00', groqKey: '',
   };
   for (let r = 1; r <= 8; r++) {
     s.rooms.push({ id: `room-${r}`, name: `Room ${r}`, floor: r <= 4 ? 'Ground' : 'First' });

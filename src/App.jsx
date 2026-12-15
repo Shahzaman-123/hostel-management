@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Routes, Route, NavLink, Navigate, useNavigate, useParams, Link } from 'react-router-dom';
 import {
   MODULES, roleCan, homeFor, emptyState, demoState, dashboardStats, bedStats, bedOccupant,
@@ -6,6 +6,7 @@ import {
   residentRegisterCSV, feeReportCSV, reportLogCSV, fmtRs, todayKey, uid,
 } from './lib/store.js';
 import { getSession, signUp, signIn, signInGoogle, logOut, listAccounts, createStaffAccount, removeAccount, firebaseReady } from './lib/auth.js';
+import { askAssistant } from './lib/chat.js';
 
 const DATA_KEY = 'hostel-data-v1';
 function loadData() {
@@ -26,12 +27,30 @@ function download(name, text) {
 }
 const timeFmt = (iso) => new Date(iso).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 
+// Double-submit guard: a double-click / double Enter can never create a
+// duplicate record. Returns [busy, run] where run(fn) executes fn once.
+function useSubmitGuard() {
+  const lock = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const run = (fn) => {
+    if (lock.current) return;
+    lock.current = true; setBusy(true);
+    try { fn(); } finally { setTimeout(() => { lock.current = false; setBusy(false); }, 600); }
+  };
+  return [busy, run];
+}
+function EmptyState({ title, hint }) {
+  return <div className={`${card} text-center`}><p className="font-semibold">{title}</p><p className="mt-1 text-sm text-stone-500">{hint}</p></div>;
+}
+
 export default function App() {
   const [session, setSessionState] = useState(() => getSession());
   const [data, setData] = useState(loadData);
   useEffect(() => { localStorage.setItem(DATA_KEY, JSON.stringify(data)); }, [data]);
   const update = (fn) => setData((d) => { const next = structuredClone(d); fn(next); return next; });
-  const ctx = { data, update, session, setSessionState };
+  const [printDoc, setPrintDoc] = useState(null);
+  const print = (doc) => { setPrintDoc(doc); setTimeout(() => window.print(), 80); };
+  const ctx = { data, update, session, setSessionState, print, printDoc };
 
   return (
     <Routes>
@@ -65,9 +84,11 @@ function AuthPage({ mode, setSessionState }) {
     setBusy(false);
   }
   async function google() {
-    setError('');
+    if (busy) return;
+    setError(''); setBusy(true);
     try { const s = await signInGoogle(); setSessionState(s); nav(homeFor(s.role)); }
     catch (err) { setError(err.message); }
+    setBusy(false);
   }
 
   return (
@@ -87,7 +108,7 @@ function AuthPage({ mode, setSessionState }) {
           <input className={input} type="password" placeholder="Password (min 6 characters)" required minLength={6} value={form.password} onChange={set('password')} />
           <button className={`${btn} w-full`} disabled={busy}>{busy ? 'Please wait…' : mode === 'signup' ? 'Create owner account' : 'Sign in'}</button>
         </form>
-        <button onClick={google} className={`${btnGhost} mt-3 w-full py-2`}>Sign in with Google</button>
+        <button onClick={google} disabled={busy} className={`${btnGhost} mt-3 w-full py-2 disabled:opacity-50`}>Sign in with Google</button>
         {!firebaseReady && <p className="mt-2 text-center text-xs text-stone-400">Google sign-in and email verification activate once Firebase is connected. Email accounts work now.</p>}
         <p className="mt-4 text-center text-sm text-stone-500">
           {mode === 'signup'
@@ -99,12 +120,13 @@ function AuthPage({ mode, setSessionState }) {
   );
 }
 
-function Shell({ data, update, session, setSessionState }) {
+function Shell({ data, update, session, setSessionState, print, printDoc }) {
   const nav = useNavigate();
   const links = MODULES.filter((m) => m.roles.includes(session.role));
   async function out() { await logOut(); setSessionState(null); nav('/login'); }
   return (
-    <div className="flex min-h-screen">
+    <>
+    <div className="screen-only flex min-h-screen">
       <aside className="no-print sticky top-0 hidden h-screen w-60 shrink-0 flex-col bg-[#14532d] text-white md:flex">
         <div className="p-5">
           <p className="text-lg font-bold leading-tight">{data.settings.hostelName}</p>
@@ -141,14 +163,14 @@ function Shell({ data, update, session, setSessionState }) {
           <Routes>
             <Route path="/" element={<Navigate to={homeFor(session.role)} replace />} />
             <Route path="/dashboard" element={<Guard session={session} path="/dashboard"><Dashboard data={data} update={update} /></Guard>} />
-            <Route path="/admissions" element={<Guard session={session} path="/admissions"><Admissions data={data} update={update} /></Guard>} />
+            <Route path="/admissions" element={<Guard session={session} path="/admissions"><Admissions data={data} update={update} print={print} /></Guard>} />
             <Route path="/rooms" element={<Guard session={session} path="/rooms"><Rooms data={data} update={update} /></Guard>} />
-            <Route path="/attendance" element={<Guard session={session} path="/attendance"><Attendance data={data} update={update} /></Guard>} />
+            <Route path="/attendance" element={<Guard session={session} path="/attendance"><Attendance data={data} update={update} print={print} /></Guard>} />
             <Route path="/door-log" element={<Guard session={session} path="/door-log"><DoorLog data={data} update={update} /></Guard>} />
             <Route path="/parent-reports" element={<Guard session={session} path="/parent-reports"><ParentReports data={data} update={update} /></Guard>} />
             <Route path="/camera-watch" element={<Guard session={session} path="/camera-watch"><CameraWatch data={data} update={update} /></Guard>} />
             <Route path="/complaints" element={<Guard session={session} path="/complaints"><Complaints data={data} update={update} /></Guard>} />
-            <Route path="/fees" element={<Guard session={session} path="/fees"><Fees data={data} update={update} /></Guard>} />
+            <Route path="/fees" element={<Guard session={session} path="/fees"><Fees data={data} update={update} print={print} session={session} /></Guard>} />
             <Route path="/staff" element={<Guard session={session} path="/staff"><Staff session={session} /></Guard>} />
             <Route path="/settings" element={<Guard session={session} path="/settings"><Settings data={data} update={update} /></Guard>} />
             <Route path="*" element={<Navigate to={homeFor(session.role)} replace />} />
@@ -158,7 +180,22 @@ function Shell({ data, update, session, setSessionState }) {
           </footer>
         </main>
       </div>
+      <ChatWidget data={data} />
     </div>
+    {printDoc && (
+      <div className="print-only">
+        <h1>{data.settings.hostelName}</h1>
+        <p>{data.settings.city} · {printDoc.title}</p>
+        {printDoc.subtitle && <p>{printDoc.subtitle}</p>}
+        <table>
+          <thead><tr>{printDoc.head.map((h) => <th key={h}>{h}</th>)}</tr></thead>
+          <tbody>{printDoc.rows.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody>
+        </table>
+        {printDoc.foot && <p className="print-foot">{printDoc.foot}</p>}
+        <p className="print-foot">Printed {new Date().toLocaleString('en-GB')}</p>
+      </div>
+    )}
+    </>
   );
 }
 function Guard({ session, path, children }) {
@@ -168,7 +205,7 @@ function PageTitle({ title, sub, children }) {
   return (
     <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
       <div><h1 className="text-2xl font-bold">{title}</h1>{sub && <p className="text-sm text-stone-500">{sub}</p>}</div>
-      <div className="flex gap-2">{children}</div>
+      <div className="flex flex-wrap gap-2">{children}</div>
     </div>
   );
 }
@@ -228,25 +265,53 @@ function Dashboard({ data, update }) {
   );
 }
 
-function Admissions({ data, update }) {
+function Admissions({ data, update, print }) {
   const [q, setQ] = useState('');
   const [form, setForm] = useState({ name: '', cnic: '', phone: '', guardian: '', guardianPhone: '', address: '', fee: 10000 });
   const vacant = data.beds.filter((b) => !b.maintenance && !bedOccupant(data, b.id));
   const [bedId, setBedId] = useState('');
   const rows = data.residents.filter((r) => (r.name + r.cnic + r.guardian).toLowerCase().includes(q.toLowerCase()));
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+  const [busy, guard] = useSubmitGuard();
+  const [editingId, setEditingId] = useState('');
 
   function add(e, status) {
     e.preventDefault();
-    const id = uid('res');
-    update((d) => {
-      d.residents.push({ id, ...form, fee: Number(form.fee), deposit: Number(form.fee), bedId: status === 'active' ? (bedId || vacant[0]?.id || '') : '', admissionDate: todayKey(), status });
-      if (status === 'active') {
-        const month = todayKey().slice(0, 7);
-        d.fees.push({ id: uid('fee'), residentId: id, month, amount: Number(form.fee), paidAmount: 0, dueDate: `${month}-20`, paidOn: '', method: '' });
+    guard(() => {
+      if (editingId) {
+        update((d) => {
+          const r = d.residents.find((x) => x.id === editingId);
+          Object.assign(r, { ...form, fee: Number(form.fee) });
+          if (bedId && r.status === 'active') r.bedId = bedId;
+        });
+        setEditingId('');
+      } else {
+        const id = uid('res');
+        update((d) => {
+          d.residents.push({ id, ...form, fee: Number(form.fee), deposit: Number(form.fee), bedId: status === 'active' ? (bedId || vacant[0]?.id || '') : '', admissionDate: todayKey(), status });
+          if (status === 'active') {
+            const month = todayKey().slice(0, 7);
+            d.fees.push({ id: uid('fee'), residentId: id, month, amount: Number(form.fee), paidAmount: 0, dueDate: `${month}-20`, paidOn: '', method: '' });
+          }
+        });
       }
+      setForm({ name: '', cnic: '', phone: '', guardian: '', guardianPhone: '', address: '', fee: 10000 });
+      setBedId('');
     });
-    setForm({ name: '', cnic: '', phone: '', guardian: '', guardianPhone: '', address: '', fee: 10000 });
+  }
+  function startEdit(r) {
+    setEditingId(r.id);
+    setForm({ name: r.name, cnic: r.cnic, phone: r.phone, guardian: r.guardian, guardianPhone: r.guardianPhone, address: r.address || '', fee: r.fee });
+    setBedId('');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  function printRegister() {
+    print({
+      title: 'Resident Register',
+      subtitle: `${data.residents.length} resident(s)`,
+      head: ['Name', 'CNIC', 'Phone', 'Guardian', 'Guardian WhatsApp', 'Bed', 'Monthly Fee', 'Status'],
+      rows: data.residents.map((r) => [r.name, r.cnic, r.phone, r.guardian, r.guardianPhone, data.beds.find((b) => b.id === r.bedId)?.label || '—', fmtRs(r.fee), r.status]),
+    });
   }
   function approve(r) {
     if (!vacant.length) return alert('No vacant bed available.');
@@ -261,6 +326,7 @@ function Admissions({ data, update }) {
     <>
       <PageTitle title="Admissions" sub="Application → approved → bed assigned">
         <button className={btnGhost} onClick={() => download('resident-register.csv', residentRegisterCSV(data))}>Export register CSV</button>
+        <button className={btnGhost} onClick={printRegister}>Print register</button>
       </PageTitle>
       <form className={`${card} mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4`} onSubmit={(e) => add(e, 'active')}>
         <input className={input} placeholder="Student name" required value={form.name} onChange={set('name')} />
@@ -274,9 +340,11 @@ function Admissions({ data, update }) {
           <option value="">First vacant bed</option>
           {vacant.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
         </select>
-        <div className="flex gap-2 sm:col-span-2 lg:col-span-4">
-          <button className={btn} type="submit">Admit + assign bed</button>
-          <button className={btnGhost} type="button" onClick={(e) => form.name && add(e, 'pending')}>Save as pending application</button>
+        <div className="flex flex-wrap items-center gap-2 sm:col-span-2 lg:col-span-4">
+          <button className={btn} type="submit" disabled={busy}>{busy ? 'Saving…' : editingId ? 'Save changes' : 'Admit + assign bed'}</button>
+          {!editingId && <button className={btnGhost} type="button" disabled={busy} onClick={(e) => form.name && add(e, 'pending')}>Save as pending application</button>}
+          {editingId && <button className={btnGhost} type="button" onClick={() => { setEditingId(''); setForm({ name: '', cnic: '', phone: '', guardian: '', guardianPhone: '', address: '', fee: 10000 }); }}>Cancel edit</button>}
+          {editingId && <span className="text-xs text-stone-500">Editing resident — fee change applies from next month's generation.</span>}
         </div>
       </form>
       <input className={`${input} mb-4 max-w-sm`} placeholder="Search name, CNIC, guardian…" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -295,6 +363,7 @@ function Admissions({ data, update }) {
                 <td className="p-3"><span className={badge(r.status === 'active' ? 'bg-green-100 text-green-800' : r.status === 'pending' ? 'bg-amber-100 text-amber-800' : 'bg-stone-100 text-stone-500')}>{r.status}</span></td>
                 <td className="p-3"><div className="flex flex-wrap gap-1">
                   {r.status === 'pending' && <button className={btnGhost} onClick={() => approve(r)}>Approve</button>}
+                  <button className={btnGhost} onClick={() => startEdit(r)}>Edit</button>
                   {r.status === 'active' && <button className={btnGhost} onClick={() => update((d) => { const x = d.residents.find((y) => y.id === r.id); x.status = 'left'; x.bedId = ''; })}>Mark left</button>}
                   <button className={btnGhost} onClick={() => { if (confirm(`Delete ${r.name}?`)) update((d) => { d.residents = d.residents.filter((y) => y.id !== r.id); }); }}>Delete</button>
                 </div></td>
@@ -312,14 +381,23 @@ function Rooms({ data, update }) {
   const stats = bedStats(data);
   const [roomName, setRoomName] = useState('');
   const [bedCount, setBedCount] = useState(4);
+  const [busy, guard] = useSubmitGuard();
   function addRoom(e) {
     e.preventDefault();
-    const id = uid('room');
-    update((d) => {
-      d.rooms.push({ id, name: roomName || `Room ${d.rooms.length + 1}`, floor: 'Ground' });
-      for (let i = 1; i <= Number(bedCount); i++) d.beds.push({ id: uid('bed'), roomId: id, label: `${roomName || 'Room'}-B${i}`, maintenance: false });
+    guard(() => {
+      const id = uid('room');
+      update((d) => {
+        d.rooms.push({ id, name: roomName || `Room ${d.rooms.length + 1}`, floor: 'Ground' });
+        for (let i = 1; i <= Number(bedCount); i++) d.beds.push({ id: uid('bed'), roomId: id, label: `${roomName || 'Room'}-B${i}`, maintenance: false });
+      });
+      setRoomName('');
     });
-    setRoomName('');
+  }
+  function deleteRoom(room) {
+    const occupied = data.beds.filter((b) => b.roomId === room.id && bedOccupant(data, b.id)).length;
+    if (occupied) return alert(`${room.name} still has ${occupied} resident(s). Transfer them first.`);
+    if (!confirm(`Delete ${room.name} and its beds?`)) return;
+    update((d) => { d.rooms = d.rooms.filter((r) => r.id !== room.id); d.beds = d.beds.filter((b) => b.roomId !== room.id); });
   }
   function transfer(resident, newBedId) {
     update((d) => { d.residents.find((r) => r.id === resident.id).bedId = newBedId; });
@@ -331,12 +409,15 @@ function Rooms({ data, update }) {
       <form onSubmit={addRoom} className={`${card} mb-5 flex flex-wrap gap-3`}>
         <input className={`${input} max-w-xs`} placeholder="New room name (e.g. Room 9)" value={roomName} onChange={(e) => setRoomName(e.target.value)} />
         <input className={`${input} max-w-28`} type="number" min="1" max="12" value={bedCount} onChange={(e) => setBedCount(e.target.value)} />
-        <button className={btn}>Add room + beds</button>
+        <button className={btn} disabled={busy}>{busy ? 'Saving…' : 'Add room + beds'}</button>
       </form>
       <div className="grid gap-4 md:grid-cols-2">
         {data.rooms.map((room) => (
           <div key={room.id} className={card}>
-            <h2 className="font-bold">{room.name} <span className="text-xs font-medium text-stone-400">{room.floor} floor</span></h2>
+            <div className="flex items-start justify-between gap-2">
+              <h2 className="font-bold">{room.name} <span className="text-xs font-medium text-stone-400">{room.floor} floor</span></h2>
+              <button className={btnGhost} onClick={() => deleteRoom(room)}>Delete room</button>
+            </div>
             <ul className="mt-3 space-y-2 text-sm">
               {data.beds.filter((b) => b.roomId === room.id).map((bed) => {
                 const occ = bedOccupant(data, bed.id);
@@ -359,12 +440,12 @@ function Rooms({ data, update }) {
           </div>
         ))}
       </div>
-      {!data.rooms.length && <p className="text-stone-500">No rooms yet — add a room above or load demo data from the Dashboard.</p>}
+      {!data.rooms.length && <EmptyState title="No rooms yet" hint="Add a room above, or load the demo hostel from the Dashboard to see rooms and beds working." />}
     </>
   );
 }
 
-function Attendance({ data, update }) {
+function Attendance({ data, update, print }) {
   const [date, setDate] = useState(todayKey());
   const day = data.attendance[date] || {};
   const residents = activeResidents(data);
@@ -389,6 +470,12 @@ function Attendance({ data, update }) {
       <PageTitle title="Attendance" sub={`${present} present of ${residents.length} on ${date}`}>
         <input type="date" className={`${input} max-w-44`} value={date} onChange={(e) => setDate(e.target.value)} />
         <button className={btnGhost} onClick={autoFromDoor}>Auto-mark from door log</button>
+        <button className={btnGhost} onClick={() => print({
+          title: `Attendance Register — ${date}`,
+          subtitle: `${present} present of ${residents.length}`,
+          head: ['Resident', 'Bed', 'Status', 'Recorded attendance'],
+          rows: residents.map((r) => [r.name, data.beds.find((b) => b.id === r.bedId)?.label || '—', day[r.id] || 'Not marked', `${attendancePct(data, r.id)}% present`]),
+        })}>Print register</button>
       </PageTitle>
       <div className={`${card} overflow-x-auto p-0`}>
         <table className="w-full text-left text-sm">
@@ -422,11 +509,14 @@ function DoorLog({ data, update }) {
   const [type, setType] = useState('entry');
   const residents = activeResidents(data);
   const events = [...data.doorEvents].sort((a, b) => b.time.localeCompare(a.time)).slice(0, 60);
+  const [busy, guard] = useSubmitGuard();
   function simulate(e) {
     e.preventDefault();
-    const rid = residentId || residents[0]?.id;
-    if (!rid) return;
-    update((d) => d.doorEvents.push({ id: uid('door'), residentId: rid, type, time: new Date().toISOString(), method: 'fingerprint' }));
+    guard(() => {
+      const rid = residentId || residents[0]?.id;
+      if (!rid) return;
+      update((d) => d.doorEvents.push({ id: uid('door'), residentId: rid, type, time: new Date().toISOString(), method: 'fingerprint' }));
+    });
   }
   const inside = residents.filter((r) => {
     const last = data.doorEvents.filter((e) => e.residentId === r.id).sort((a, b) => a.time.localeCompare(b.time)).at(-1);
@@ -445,7 +535,7 @@ function DoorLog({ data, update }) {
           <select className={`${input} mt-1`} value={type} onChange={(e) => setType(e.target.value)}>
             <option value="entry">Entry (fingerprint)</option><option value="exit">Exit (fingerprint)</option>
           </select></label>
-        <button className={btn}>Record fingerprint event</button>
+        <button className={btn} disabled={busy}>{busy ? 'Recording…' : 'Record fingerprint event'}</button>
         <p className="w-full text-xs text-stone-400">In production the fingerprint device posts each scan here automatically; this form simulates a scan for demo and manual correction.</p>
       </form>
       <div className={`${card} overflow-x-auto p-0`}>
@@ -520,10 +610,13 @@ function ParentReports({ data, update }) {
 
 function CameraWatch({ data, update }) {
   const [form, setForm] = useState({ camera: 'Main Gate', type: 'Loitering at gate after hours', note: '' });
+  const [busy, guard] = useSubmitGuard();
   function add(e) {
     e.preventDefault();
-    update((d) => d.cameraAlerts.unshift({ id: uid('cam'), time: new Date().toISOString(), ...form, status: 'new' }));
-    setForm({ ...form, note: '' });
+    guard(() => {
+      update((d) => d.cameraAlerts.unshift({ id: uid('cam'), time: new Date().toISOString(), ...form, status: 'new' }));
+      setForm({ ...form, note: '' });
+    });
   }
   function setStatus(id, status) {
     update((d) => { d.cameraAlerts.find((a) => a.id === id).status = status; });
@@ -543,7 +636,7 @@ function CameraWatch({ data, update }) {
             <option>Loitering at gate after hours</option><option>Unknown person</option><option>Door forced</option><option>Other suspicious activity</option>
           </select>
           <input className={input} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} placeholder="Note (optional)" />
-          <button className={btn}>Log alert manually</button>
+          <button className={btn} disabled={busy}>{busy ? 'Saving…' : 'Log alert manually'}</button>
         </form>
       </div>
       <div className="space-y-3">
@@ -557,10 +650,11 @@ function CameraWatch({ data, update }) {
             <div className="flex gap-1">
               <button className={btnGhost} onClick={() => setStatus(a.id, 'reviewed')}>Reviewed</button>
               <button className={btnGhost} onClick={() => setStatus(a.id, 'false-alarm')}>False alarm</button>
+              <button className={btnGhost} onClick={() => { if (confirm('Delete this alert?')) update((d) => { d.cameraAlerts = d.cameraAlerts.filter((x) => x.id !== a.id); }); }}>Delete</button>
             </div>
           </div>
         ))}
-        {!data.cameraAlerts.length && <p className="text-stone-500">No camera alerts.</p>}
+        {!data.cameraAlerts.length && <EmptyState title="No camera alerts" hint="Suspicious activity flagged by the 2-minute camera watch will appear here for review." />}
       </div>
     </>
   );
@@ -569,13 +663,16 @@ function CameraWatch({ data, update }) {
 function Complaints({ data, update }) {
   const residents = activeResidents(data);
   const [form, setForm] = useState({ residentId: '', category: 'Water', text: '' });
+  const [busy, guard] = useSubmitGuard();
   function add(e) {
     e.preventDefault();
-    update((d) => d.complaints.unshift({
-      id: uid('cmp'), residentId: form.residentId || residents[0]?.id, category: form.category,
-      text: form.text, status: 'open', createdAt: new Date().toISOString(), source: 'In-app',
-    }));
-    setForm({ ...form, text: '' });
+    guard(() => {
+      update((d) => d.complaints.unshift({
+        id: uid('cmp'), residentId: form.residentId || residents[0]?.id, category: form.category,
+        text: form.text, status: 'open', createdAt: new Date().toISOString(), source: 'In-app',
+      }));
+      setForm({ ...form, text: '' });
+    });
   }
   function setStatus(id, status) { update((d) => { d.complaints.find((c) => c.id === id).status = status; }); }
   return (
@@ -597,7 +694,7 @@ function Complaints({ data, update }) {
             {['Water', 'Food', 'Electricity', 'Cleanliness', 'Roommate', 'Security', 'Other'].map((c) => <option key={c}>{c}</option>)}
           </select>
           <input className={input} required placeholder="Complaint detail" value={form.text} onChange={(e) => setForm({ ...form, text: e.target.value })} />
-          <button className={btn}>Add complaint</button>
+          <button className={btn} disabled={busy}>{busy ? 'Saving…' : 'Add complaint'}</button>
         </form>
       </div>
       <div className="space-y-3">
@@ -615,13 +712,13 @@ function Complaints({ data, update }) {
             </div>
           </div>
         ))}
-        {!data.complaints.length && <p className="text-stone-500">No complaints. Good hostel.</p>}
+        {!data.complaints.length && <EmptyState title="No complaints" hint="Resident Google Form complaints and in-app complaints will appear here. Good hostel." />}
       </div>
     </>
   );
 }
 
-function Fees({ data, update }) {
+function Fees({ data, update, print, session }) {
   const [month, setMonth] = useState(todayKey().slice(0, 7));
   const totals = feeTotals(data, month);
   const rows = data.fees.filter((f) => f.month === month);
@@ -634,11 +731,45 @@ function Fees({ data, update }) {
       });
     });
   }
+  const lastPay = useRef({});
   function pay(f, amount) {
+    const now = Date.now();
+    if (now - (lastPay.current[f.id] || 0) < 900) return; // double-click guard
+    lastPay.current[f.id] = now;
     update((d) => {
       const fee = d.fees.find((x) => x.id === f.id);
       fee.paidAmount = Math.min(fee.amount, fee.paidAmount + Number(amount));
       fee.paidOn = todayKey(); fee.method = 'Cash';
+    });
+  }
+  function receipt(f) {
+    const r = data.residents.find((x) => x.id === f.residentId);
+    print({
+      title: 'Fee Receipt',
+      subtitle: `Receipt for ${f.month}`,
+      head: ['Detail', 'Value'],
+      rows: [
+        ['Resident', r?.name || 'Resident'],
+        ['Guardian', r?.guardian || '—'],
+        ['Bed', data.beds.find((b) => b.id === r?.bedId)?.label || '—'],
+        ['Month', f.month],
+        ['Fee amount', fmtRs(f.amount)],
+        ['Paid', fmtRs(f.paidAmount)],
+        ['Balance', fmtRs(f.amount - f.paidAmount)],
+        ['Paid on', f.paidOn || '—'],
+        ['Method', f.method || '—'],
+        ['Status', feeStatus(f)],
+        ['Received by', session?.name || 'Hostel office'],
+      ],
+      foot: 'Thank you. Please keep this receipt for your record.',
+    });
+  }
+  function printRegister() {
+    print({
+      title: `Fee Register — ${month}`,
+      subtitle: `Billed ${fmtRs(totals.billed)} · Collected ${fmtRs(totals.collected)} · Outstanding ${fmtRs(totals.outstanding)}`,
+      head: ['Resident', 'Amount', 'Paid', 'Balance', 'Due', 'Status'],
+      rows: rows.map((f) => [data.residents.find((r) => r.id === f.residentId)?.name || 'Resident', fmtRs(f.amount), fmtRs(f.paidAmount), fmtRs(f.amount - f.paidAmount), f.dueDate, feeStatus(f)]),
     });
   }
   return (
@@ -647,6 +778,7 @@ function Fees({ data, update }) {
         <input type="month" className={`${input} max-w-44`} value={month} onChange={(e) => setMonth(e.target.value)} />
         <button className={btnGhost} onClick={generate}>Generate month fees</button>
         <button className={btnGhost} onClick={() => download(`fee-report-${month}.csv`, feeReportCSV(data, month))}>Export CSV</button>
+        <button className={btnGhost} onClick={printRegister}>Print register</button>
       </PageTitle>
       <div className={`${card} overflow-x-auto p-0`}>
         <table className="w-full text-left text-sm">
@@ -662,12 +794,11 @@ function Fees({ data, update }) {
                   <td className="p-3">{fmtRs(f.amount)}</td><td className="p-3">{fmtRs(f.paidAmount)}</td>
                   <td className="p-3">{fmtRs(f.amount - f.paidAmount)}</td><td className="p-3">{f.dueDate}</td>
                   <td className="p-3"><span className={badge(st === 'Paid' ? 'bg-green-100 text-green-800' : st === 'Overdue' ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-800')}>{st}</span></td>
-                  <td className="p-3">{st !== 'Paid' && (
-                    <span className="flex gap-1">
-                      <button className={btnGhost} onClick={() => pay(f, f.amount - f.paidAmount)}>Pay full</button>
-                      <button className={btnGhost} onClick={() => { const a = prompt('Payment amount (Rs)'); if (a) pay(f, a); }}>Part</button>
-                    </span>)}
-                  </td>
+                  <td className="p-3"><span className="flex flex-wrap gap-1">
+                    {st !== 'Paid' && <button className={btnGhost} onClick={() => pay(f, f.amount - f.paidAmount)}>Pay full</button>}
+                    {st !== 'Paid' && <button className={btnGhost} onClick={() => { const a = prompt('Payment amount (Rs)'); if (a) pay(f, a); }}>Part</button>}
+                    <button className={btnGhost} onClick={() => receipt(f)}>Receipt</button>
+                  </span></td>
                 </tr>
               );
             })}
@@ -683,10 +814,14 @@ function Staff({ session }) {
   const [accounts, setAccounts] = useState(() => listAccounts());
   const [form, setForm] = useState({ name: '', email: '', password: '', role: 'guard' });
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
   async function add(e) {
-    e.preventDefault(); setError('');
+    e.preventDefault();
+    if (busy) return;
+    setError(''); setBusy(true);
     try { setAccounts(await createStaffAccount(form)); setForm({ name: '', email: '', password: '', role: 'guard' }); }
     catch (err) { setError(err.message); }
+    setBusy(false);
   }
   return (
     <>
@@ -698,7 +833,7 @@ function Staff({ session }) {
         <select className={input} value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
           <option value="warden">Warden</option><option value="guard">Guard</option>
         </select>
-        <button className={btn}>Create staff account</button>
+        <button className={btn} disabled={busy}>{busy ? 'Creating…' : 'Create staff account'}</button>
         {error && <p className="text-sm text-red-700 sm:col-span-2 lg:col-span-5">{error}</p>}
       </form>
       <div className={`${card} overflow-x-auto p-0`}>
@@ -741,6 +876,10 @@ function Settings({ data, update }) {
         <label className="text-sm font-semibold">Resident complaint Google Form link<input className={`${input} mt-1`} placeholder="https://forms.gle/…" value={form.formLink} onChange={set('formLink')} /></label>
         <label className="text-sm font-semibold">Complaint responses Google Sheet link<input className={`${input} mt-1`} placeholder="https://docs.google.com/spreadsheets/…" value={form.sheetLink} onChange={set('sheetLink')} /></label>
         <label className="text-sm font-semibold">Camera page URL (snapshot every 2 minutes)<input className={`${input} mt-1`} placeholder="https://…/camera" value={form.cameraPageUrl} onChange={set('cameraPageUrl')} /></label>
+        <label className="text-sm font-semibold">Groq API key (Hostel Assistant chatbot)
+          <input className={`${input} mt-1`} type="password" autoComplete="off" placeholder="gsk_… (your own key)" value={form.groqKey || ''} onChange={set('groqKey')} />
+          <span className="mt-1 block text-xs font-normal text-stone-400">Stored only in this browser, never in code. Without a key the assistant still answers fee, bed, complaint and door questions from live data. CNICs and phone numbers are never sent to Groq.</span>
+        </label>
         <div className="flex items-center gap-3">
           <button className={btn}>Save settings</button>
           {saved && <span className="text-sm font-semibold text-green-700">Saved.</span>}
@@ -750,6 +889,55 @@ function Settings({ data, update }) {
         </p>
       </form>
     </>
+  );
+}
+
+function ChatWidget({ data }) {
+  const [open, setOpen] = useState(false);
+  const [msgs, setMsgs] = useState([{ role: 'assistant', text: 'Assalam-o-Alaikum. Ask me about overdue fees, vacant beds, complaints, camera alerts or who is inside.' }]);
+  const [q, setQ] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function ask(e) {
+    e.preventDefault();
+    const question = q.trim();
+    if (!question || busy) return;
+    setQ(''); setBusy(true);
+    const history = msgs.filter((m) => m.role === 'user' || m.role === 'assistant');
+    setMsgs((m) => [...m, { role: 'user', text: question }]);
+    try {
+      const { text, source } = await askAssistant(data, question, history);
+      setMsgs((m) => [...m, { role: 'assistant', text, source }]);
+    } catch (err) {
+      setMsgs((m) => [...m, { role: 'assistant', text: err.message }]);
+    }
+    setBusy(false);
+  }
+  return (
+    <div className="no-print fixed bottom-4 right-4 z-20 flex flex-col items-end gap-2">
+      {open && (
+        <div className="flex h-[26rem] w-[min(22rem,calc(100vw-2rem))] flex-col rounded-2xl border border-stone-200 bg-white shadow-xl">
+          <div className="flex items-center justify-between rounded-t-2xl bg-[#14532d] px-4 py-3 text-white">
+            <p className="font-bold">Hostel Assistant</p>
+            <span className="text-xs text-green-200">{data.settings.groqKey ? 'Groq AI' : 'Live-data answers'}</span>
+          </div>
+          <div className="flex-1 space-y-2 overflow-y-auto p-3 text-sm">
+            {msgs.map((m, i) => (
+              <div key={i} className={m.role === 'user' ? 'ml-8 rounded-xl bg-[#14532d] px-3 py-2 text-white' : 'mr-8 whitespace-pre-wrap rounded-xl bg-stone-100 px-3 py-2'}>
+                {m.text}
+              </div>
+            ))}
+            {busy && <p className="text-xs text-stone-400">Thinking…</p>}
+          </div>
+          <form onSubmit={ask} className="flex gap-2 border-t border-stone-200 p-3">
+            <input className={input} placeholder="Ask about fees, beds, complaints…" value={q} onChange={(e) => setQ(e.target.value)} />
+            <button className={btn} disabled={busy}>{busy ? '…' : 'Ask'}</button>
+          </form>
+        </div>
+      )}
+      <button onClick={() => setOpen(!open)} className="rounded-full bg-[#14532d] px-5 py-3 text-sm font-bold text-white shadow-lg hover:bg-[#166534]">
+        {open ? 'Close assistant' : 'Hostel Assistant'}
+      </button>
+    </div>
   );
 }
 
