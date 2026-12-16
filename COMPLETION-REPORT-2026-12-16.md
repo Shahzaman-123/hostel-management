@@ -24,10 +24,11 @@ Sign in with Google, email verification; local salted SHA-256 fallback.
 Session persists across refresh.
 
 ## Honest pending / gaps (not done, do not claim)
-- **Public URL not live:** https://hostel-management.shahzamaniqbal-studio.workers.dev
-  returns 404 (checked 16 Dec). workers.dev toggle needs Cloudflare dashboard
-  browser sign-in — pending, parent agent to run browser task (report sign-in
-  state first, never sign out a live session).
+- **Public URL LIVE (16 Dec):** https://hostel-management.shahzamaniqbal-studio.workers.dev
+  returns HTTP 200 on /, /login, /fees, /dashboard; day-4 build redeployed via
+  API and verified serving the new bundle + logo.svg. The other 3 pending
+  workers.dev toggles (harvester-contractor-desk, flour-chakki-ledger,
+  broiler-cycle-pl) also return 200 now.
 - **Google sign-in + email verification live test pending** on the public
   domain (code exists, Firebase config present; authorized domain + real
   inbox test still to prove).
