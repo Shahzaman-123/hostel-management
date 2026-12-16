@@ -94,7 +94,8 @@ function AuthPage({ mode, setSessionState }) {
   return (
     <div className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-4">
       <div className={card}>
-        <h1 className="text-2xl font-bold text-[#14532d]">Hostel Management System</h1>
+        <img src="/logo.svg" alt="Hostel Management System" className="h-16 w-auto" />
+        <h1 className="sr-only">Hostel Management System</h1>
         <p className="mt-1 text-sm text-stone-500">
           {mode === 'signup'
             ? 'Create the owner account with your own email. The first account becomes the hostel owner.'
@@ -129,6 +130,7 @@ function Shell({ data, update, session, setSessionState, print, printDoc }) {
     <div className="screen-only flex min-h-screen">
       <aside className="no-print sticky top-0 hidden h-screen w-60 shrink-0 flex-col bg-[#14532d] text-white md:flex">
         <div className="p-5">
+          <img src="/logo-mark.svg" alt="" className="mb-3 h-12 w-12 rounded-xl bg-white p-1" />
           <p className="text-lg font-bold leading-tight">{data.settings.hostelName}</p>
           <p className="text-xs text-green-200">{data.settings.city} · Hostel Management</p>
         </div>

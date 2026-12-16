@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 128" role="img" aria-label="Hostel Management System logo option 2">
+  <path d="M14 58L64 18l50 40" fill="none" stroke="#d97706" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="30" y="62" width="68" height="52" rx="6" fill="#14532d"/>
+  <rect x="54" y="82" width="20" height="32" rx="9" fill="#fafaf7"/>
+  <rect x="38" y="72" width="10" height="10" fill="#fbbf24"/>
+  <rect x="80" y="72" width="10" height="10" fill="#fbbf24"/>
+  <text x="140" y="58" font-family='Arial, Helvetica, sans-serif' font-size="34" font-weight="700" fill="#1c1917">Hostel Management</text>
+  <text x="140" y="96" font-family='Arial, Helvetica, sans-serif' font-size="30" font-weight="400" letter-spacing="6" fill="#d97706">SYSTEM</text>
+</svg>
